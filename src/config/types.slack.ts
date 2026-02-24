@@ -122,6 +122,8 @@ export type SlackAccountConfig = {
   /** Chunking mode: "length" (default) splits by size; "newline" splits on every newline. */
   chunkMode?: "length" | "newline";
   blockStreaming?: boolean;
+  /** Draft streaming mode for Slack (off|partial|block). Default: partial. */
+  streamMode?: "off" | "partial" | "block";
   /** Merge streamed block replies before sending. */
   blockStreamingCoalesce?: BlockStreamingCoalesceConfig;
   mediaMaxMb?: number;

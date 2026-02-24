@@ -39,6 +39,7 @@ export {
 } from "./send.messages.js";
 export {
   sendMessageDiscord,
+  updateMessageDiscord,
   sendPollDiscord,
   sendStickerDiscord,
   sendVoiceMessageDiscord,

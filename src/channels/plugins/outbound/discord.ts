@@ -1,5 +1,9 @@
 import type { ChannelOutboundAdapter } from "../types.js";
-import { sendMessageDiscord, sendPollDiscord } from "../../../discord/send.js";
+import {
+  sendMessageDiscord,
+  sendPollDiscord,
+  updateMessageDiscord,
+} from "../../../discord/send.js";
 
 export const discordOutbound: ChannelOutboundAdapter = {
   deliveryMode: "direct",
@@ -9,6 +13,18 @@ export const discordOutbound: ChannelOutboundAdapter = {
   sendText: async ({ to, text, accountId, deps, replyToId, silent }) => {
     const send = deps?.sendDiscord ?? sendMessageDiscord;
     const result = await send(to, text, {
+      verbose: false,
+      replyTo: replyToId ?? undefined,
+      accountId: accountId ?? undefined,
+      silent: silent ?? undefined,
+    });
+    return { channel: "discord", ...result };
+  },
+  updateText: async ({ to, messageId, text, accountId, deps, replyToId, silent }) => {
+    const update =
+      (deps as unknown as { updateDiscord?: typeof updateMessageDiscord })?.updateDiscord ??
+      updateMessageDiscord;
+    const result = await update(to, messageId, text, {
       verbose: false,
       replyTo: replyToId ?? undefined,
       accountId: accountId ?? undefined,

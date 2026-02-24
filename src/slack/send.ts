@@ -114,6 +114,29 @@ async function postSlackMessageBestEffort(params: {
   }
 }
 
+async function updateSlackMessageBestEffort(params: {
+  client: WebClient;
+  channelId: string;
+  ts: string;
+  text: string;
+  identity?: SlackSendIdentity;
+}) {
+  const basePayload = {
+    channel: params.channelId,
+    ts: params.ts,
+    text: params.text,
+  };
+  try {
+    return await params.client.chat.update(basePayload);
+  } catch (err) {
+    if (!hasCustomIdentity(params.identity) || !isSlackCustomizeScopeError(err)) {
+      throw err;
+    }
+    logVerbose("slack update: missing chat:write.customize, retrying without custom identity");
+    return params.client.chat.update(basePayload);
+  }
+}
+
 export type SlackSendResult = {
   messageId: string;
   channelId: string;
@@ -285,6 +308,57 @@ export async function sendMessageSlack(
 
   return {
     messageId: lastMessageId || "unknown",
+    channelId,
+  };
+}
+
+export async function updateMessageSlack(
+  to: string,
+  messageId: string,
+  message: string,
+  opts: SlackSendOpts = {},
+): Promise<SlackSendResult> {
+  const trimmedMessage = message?.trim() ?? "";
+  if (!trimmedMessage) {
+    throw new Error("Slack update requires text");
+  }
+  const cfg = loadConfig();
+  const account = resolveSlackAccount({
+    cfg,
+    accountId: opts.accountId,
+  });
+  const token = resolveToken({
+    explicit: opts.token,
+    accountId: account.accountId,
+    fallbackToken: account.botToken,
+    fallbackSource: account.botTokenSource,
+  });
+  const client = opts.client ?? createSlackWebClient(token);
+  const recipient = parseRecipient(to);
+  const { channelId } = await resolveChannelId(client, recipient);
+
+  // Note: chunking an update is difficult if it exceeds limits, but we truncate to fit limit for now
+  const textLimit = resolveTextChunkLimit(cfg, "slack", account.accountId);
+  const chunkLimit = Math.min(textLimit, SLACK_TEXT_LIMIT);
+  const tableMode = resolveMarkdownTableMode({
+    cfg,
+    channel: "slack",
+    accountId: account.accountId,
+  });
+
+  const chunks = markdownToSlackMrkdwnChunks(trimmedMessage, chunkLimit, { tableMode });
+  const finalChunk = chunks[0] || trimmedMessage.slice(0, chunkLimit);
+
+  const response = await updateSlackMessageBestEffort({
+    client,
+    channelId,
+    ts: messageId,
+    text: finalChunk,
+    identity: opts.identity,
+  });
+
+  return {
+    messageId: response.ts ?? messageId,
     channelId,
   };
 }

@@ -42,7 +42,9 @@ export type OutboundSendDeps = {
   sendWhatsApp?: typeof sendMessageWhatsApp;
   sendTelegram?: typeof sendMessageTelegram;
   sendDiscord?: typeof sendMessageDiscord;
+  updateDiscord?: unknown;
   sendSlack?: typeof sendMessageSlack;
+  updateSlack?: unknown; // To avoid circular types for now
   sendSignal?: typeof sendMessageSignal;
   sendIMessage?: typeof sendMessageIMessage;
   sendMatrix?: SendMatrixMessage;
@@ -75,6 +77,7 @@ type ChannelHandler = {
   textChunkLimit?: number;
   sendPayload?: (payload: ReplyPayload) => Promise<OutboundDeliveryResult>;
   sendText: (text: string) => Promise<OutboundDeliveryResult>;
+  updateText?: (messageId: string, text: string) => Promise<OutboundDeliveryResult>;
   sendMedia: (caption: string, mediaUrl: string) => Promise<OutboundDeliveryResult>;
 };
 
@@ -183,6 +186,22 @@ function createPluginHandler(params: {
         deps: params.deps,
         silent: params.silent,
       }),
+    updateText: outbound.updateText
+      ? async (messageId, text) =>
+          outbound.updateText!({
+            cfg: params.cfg,
+            to: params.to,
+            text,
+            messageId,
+            accountId: params.accountId,
+            replyToId: params.replyToId,
+            threadId: params.threadId,
+            identity: params.identity,
+            gifPlayback: params.gifPlayback,
+            deps: params.deps,
+            silent: params.silent,
+          })
+      : undefined,
   };
 }
 

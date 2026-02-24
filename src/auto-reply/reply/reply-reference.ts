@@ -3,6 +3,8 @@ import type { ReplyToMode } from "../../config/types.js";
 export type ReplyReferencePlanner = {
   /** Returns the effective reply/thread id for the next send and updates state. */
   use(): string | undefined;
+  /** Returns the effective reply/thread id without updating state. */
+  peek(): string | undefined;
   /** Mark that a reply was sent (needed when no reference is used). */
   markSent(): void;
   /** Whether a reply has been sent in this flow. */
@@ -48,12 +50,33 @@ export function createReplyReferencePlanner(options: {
     return undefined;
   };
 
+  const peek = (): string | undefined => {
+    if (!allowReference) {
+      return undefined;
+    }
+    if (options.replyToMode === "off") {
+      return undefined;
+    }
+    const id = existingId ?? startId;
+    if (!id) {
+      return undefined;
+    }
+    if (options.replyToMode === "all") {
+      return id;
+    }
+    if (!hasReplied) {
+      return id;
+    }
+    return undefined;
+  };
+
   const markSent = () => {
     hasReplied = true;
   };
 
   return {
     use,
+    peek,
     markSent,
     hasReplied: () => hasReplied,
   };

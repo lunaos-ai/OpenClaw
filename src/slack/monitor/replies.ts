@@ -80,6 +80,7 @@ export function resolveSlackThreadTs(params: {
 
 type SlackReplyDeliveryPlan = {
   nextThreadTs: () => string | undefined;
+  peekThreadTs: () => string | undefined;
   markSent: () => void;
 };
 
@@ -114,6 +115,7 @@ export function createSlackReplyDeliveryPlan(params: {
   });
   return {
     nextThreadTs: () => replyReference.use(),
+    peekThreadTs: () => replyReference.peek(),
     markSent: () => {
       replyReference.markSent();
       params.hasRepliedRef.value = replyReference.hasReplied();

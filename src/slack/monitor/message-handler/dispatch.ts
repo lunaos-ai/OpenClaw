@@ -10,6 +10,7 @@ import { createTypingCallbacks } from "../../../channels/typing.js";
 import { resolveStorePath, updateLastRoute } from "../../../config/sessions.js";
 import { danger, logVerbose, shouldLogVerbose } from "../../../globals.js";
 import { removeSlackReaction } from "../../actions.js";
+import { createSlackDraftStream } from "../../draft-stream.js";
 import { resolveSlackThreadTargets } from "../../threading.js";
 import { createSlackReplyDeliveryPlan, deliverReplies } from "../replies.js";
 
@@ -102,10 +103,59 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
     accountId: route.accountId,
   });
 
+  const streamMode =
+    typeof account.config.streamMode === "string" ? account.config.streamMode : "partial";
+  const draftStream =
+    streamMode !== "off"
+      ? createSlackDraftStream({
+          to: prepared.replyTarget,
+          accountId: route.accountId,
+          token: ctx.botToken,
+          threadTs: replyPlan.peekThreadTs(),
+          maxChars: ctx.textLimit,
+          log: logVerbose,
+          warn: logVerbose,
+        })
+      : undefined;
+
+  let lastPartialText = "";
+  const updateDraftFromPartial = (text?: string) => {
+    if (!draftStream || !text) {
+      return;
+    }
+    if (streamMode === "partial") {
+      lastPartialText = text;
+      draftStream.update(text);
+      return;
+    }
+    let delta = text;
+    if (text.startsWith(lastPartialText)) {
+      delta = text.slice(lastPartialText.length);
+    } else {
+      lastPartialText = "";
+    }
+    lastPartialText = text;
+    if (!delta) {
+      return;
+    }
+    draftStream.update(text);
+  };
+
+  const flushDraft = async () => {
+    if (!draftStream) {
+      return;
+    }
+    await draftStream.flush();
+  };
+
   const { dispatcher, replyOptions, markDispatchIdle } = createReplyDispatcherWithTyping({
     ...prefixOptions,
     humanDelay: resolveHumanDelayConfig(cfg, route.agentId),
-    deliver: async (payload) => {
+    deliver: async (payload, info) => {
+      if (info.kind === "final") {
+        await flushDraft();
+        draftStream?.stop();
+      }
       const replyThreadTs = replyPlan.nextThreadTs();
       await deliverReplies({
         replies: [payload],
@@ -126,6 +176,12 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
     onIdle: typingCallbacks.onIdle,
   });
 
+  const disableBlockStreaming =
+    Boolean(draftStream) ||
+    (typeof account.config.blockStreaming === "boolean"
+      ? !account.config.blockStreaming
+      : undefined);
+
   const { queuedFinal, counts } = await dispatchInboundMessage({
     ctx: prepared.ctxPayload,
     cfg,
@@ -134,13 +190,12 @@ export async function dispatchPreparedSlackMessage(prepared: PreparedSlackMessag
       ...replyOptions,
       skillFilter: prepared.channelConfig?.skills,
       hasRepliedRef,
-      disableBlockStreaming:
-        typeof account.config.blockStreaming === "boolean"
-          ? !account.config.blockStreaming
-          : undefined,
+      disableBlockStreaming,
+      onPartialReply: draftStream ? (payload) => updateDraftFromPartial(payload.text) : undefined,
       onModelSelected,
     },
   });
+  draftStream?.stop();
   markDispatchIdle();
 
   const anyReplyDelivered = queuedFinal || (counts.block ?? 0) > 0 || (counts.final ?? 0) > 0;

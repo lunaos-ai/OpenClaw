@@ -1,7 +1,11 @@
 import type { OutboundIdentity } from "../../../infra/outbound/identity.js";
 import type { ChannelOutboundAdapter } from "../types.js";
 import { getGlobalHookRunner } from "../../../plugins/hook-runner-global.js";
-import { sendMessageSlack, type SlackSendIdentity } from "../../../slack/send.js";
+import {
+  sendMessageSlack,
+  updateMessageSlack,
+  type SlackSendIdentity,
+} from "../../../slack/send.js";
 
 function resolveSlackSendIdentity(identity?: OutboundIdentity): SlackSendIdentity | undefined {
   if (!identity) {
@@ -49,6 +53,21 @@ export const slackOutbound: ChannelOutboundAdapter = {
 
     const slackIdentity = resolveSlackSendIdentity(identity);
     const result = await send(to, finalText, {
+      threadTs,
+      accountId: accountId ?? undefined,
+      ...(slackIdentity ? { identity: slackIdentity } : {}),
+    });
+    return { channel: "slack", ...result };
+  },
+  updateText: async ({ to, messageId, text, accountId, deps, replyToId, threadId, identity }) => {
+    const update =
+      (deps as unknown as { updateSlack?: typeof updateMessageSlack })?.updateSlack ??
+      updateMessageSlack;
+    const threadTs = replyToId ?? (threadId != null ? String(threadId) : undefined);
+    let finalText = text;
+
+    const slackIdentity = resolveSlackSendIdentity(identity);
+    const result = await update(to, messageId, finalText, {
       threadTs,
       accountId: accountId ?? undefined,
       ...(slackIdentity ? { identity: slackIdentity } : {}),

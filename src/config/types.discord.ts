@@ -144,6 +144,8 @@ export type DiscordAccountConfig = {
   chunkMode?: "length" | "newline";
   /** Disable block streaming for this account. */
   blockStreaming?: boolean;
+  /** Draft streaming mode for Discord (off|partial|block). Default: partial. */
+  streamMode?: "off" | "partial" | "block";
   /** Merge streamed block replies before sending. */
   blockStreamingCoalesce?: BlockStreamingCoalesceConfig;
   /**

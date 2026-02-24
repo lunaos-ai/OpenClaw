@@ -26,6 +26,7 @@ import { buildAgentSessionKey } from "../../routing/resolve-route.js";
 import { resolveThreadSessionKeys } from "../../routing/session-key.js";
 import { buildUntrustedChannelMetadata } from "../../security/channel-metadata.js";
 import { truncateUtf16Safe } from "../../utils.js";
+import { createDiscordDraftStream } from "../draft-stream.js";
 import { reactMessageDiscord, removeReactionDiscord } from "../send.js";
 import { normalizeDiscordSlug, resolveDiscordOwnerAllowFrom } from "./allow-list.js";
 import { resolveTimestampMs } from "./format.js";
@@ -354,10 +355,60 @@ export async function processDiscordMessage(ctx: DiscordMessagePreflightContext)
     accountId,
   });
 
+  const streamMode =
+    typeof discordConfig?.streamMode === "string" ? discordConfig.streamMode : "partial";
+  const draftStream =
+    streamMode !== "off"
+      ? createDiscordDraftStream({
+          to: deliverTarget,
+          accountId: route.accountId,
+          token,
+          rest: client.rest,
+          replyTo: replyReference.peek(),
+          maxChars: textLimit,
+          log: logVerbose,
+          warn: logVerbose,
+        })
+      : undefined;
+
+  let lastPartialText = "";
+  const updateDraftFromPartial = (text?: string) => {
+    if (!draftStream || !text) {
+      return;
+    }
+    if (streamMode === "partial") {
+      lastPartialText = text;
+      draftStream.update(text);
+      return;
+    }
+    let delta = text;
+    if (text.startsWith(lastPartialText)) {
+      delta = text.slice(lastPartialText.length);
+    } else {
+      lastPartialText = "";
+    }
+    lastPartialText = text;
+    if (!delta) {
+      return;
+    }
+    draftStream.update(text);
+  };
+
+  const flushDraft = async () => {
+    if (!draftStream) {
+      return;
+    }
+    await draftStream.flush();
+  };
+
   const { dispatcher, replyOptions, markDispatchIdle } = createReplyDispatcherWithTyping({
     ...prefixOptions,
     humanDelay: resolveHumanDelayConfig(cfg, route.agentId),
-    deliver: async (payload: ReplyPayload) => {
+    deliver: async (payload: ReplyPayload, info) => {
+      if (info.kind === "final") {
+        await flushDraft();
+        draftStream?.stop();
+      }
       const replyToId = replyReference.use();
       await deliverDiscordReply({
         replies: [payload],
@@ -398,12 +449,15 @@ export async function processDiscordMessage(ctx: DiscordMessagePreflightContext)
       ...replyOptions,
       skillFilter: channelConfig?.skills,
       disableBlockStreaming:
-        typeof discordConfig?.blockStreaming === "boolean"
+        Boolean(draftStream) ||
+        (typeof discordConfig?.blockStreaming === "boolean"
           ? !discordConfig.blockStreaming
-          : undefined,
+          : undefined),
+      onPartialReply: draftStream ? (payload) => updateDraftFromPartial(payload.text) : undefined,
       onModelSelected,
     },
   });
+  draftStream?.stop();
   markDispatchIdle();
   if (!queuedFinal) {
     if (isGuildMessage) {

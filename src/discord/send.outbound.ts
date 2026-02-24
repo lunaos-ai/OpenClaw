@@ -237,6 +237,67 @@ export async function sendMessageDiscord(
   };
 }
 
+export async function updateMessageDiscord(
+  to: string,
+  messageId: string,
+  text: string,
+  opts: DiscordSendOpts = {},
+): Promise<DiscordSendResult> {
+  const cfg = loadConfig();
+  const accountInfo = resolveDiscordAccount({
+    cfg,
+    accountId: opts.accountId,
+  });
+  const tableMode = resolveMarkdownTableMode({
+    cfg,
+    channel: "discord",
+    accountId: accountInfo.accountId,
+  });
+  const chunkMode = resolveChunkMode(cfg, "discord", accountInfo.accountId);
+  const textWithTables = convertMarkdownTables(text ?? "", tableMode);
+  const { token, rest, request } = createDiscordClient(opts, cfg);
+  const recipient = await parseAndResolveRecipient(to, opts.accountId);
+  const { channelId } = await resolveChannelId(rest, recipient, request);
+
+  const chunks = buildDiscordTextChunks(textWithTables, {
+    maxLinesPerMessage: accountInfo.config.maxLinesPerMessage,
+    chunkMode,
+  });
+  const finalChunk = chunks[0] || textWithTables.slice(0, 2000);
+
+  let result: { id: string; channel_id: string } | undefined;
+  try {
+    result = (await request(
+      () =>
+        rest.patch(Routes.channelMessage(channelId, messageId), {
+          body: {
+            content: finalChunk,
+            ...(opts.embeds ? { embeds: opts.embeds } : {}),
+          },
+        }) as Promise<{ id: string; channel_id: string }>,
+      "update",
+    )) as { id: string; channel_id: string };
+  } catch (err) {
+    throw await buildDiscordSendError(err, {
+      channelId,
+      rest,
+      token,
+      hasMedia: false,
+    });
+  }
+
+  recordChannelActivity({
+    channel: "discord",
+    accountId: accountInfo.accountId,
+    direction: "outbound",
+  });
+
+  return {
+    messageId: result?.id ? String(result.id) : messageId,
+    channelId: String(result?.channel_id ?? channelId),
+  };
+}
+
 export async function sendStickerDiscord(
   to: string,
   stickerIds: string[],
